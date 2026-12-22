@@ -6,6 +6,7 @@ Outputs: speaker (where the microphone is played back), snapshot folder
 Run    : python3 camview.py   (needs PySide6)
 """
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -333,7 +334,7 @@ def main():
             app.quit()
         win.mirror_cb.setChecked(True)
         win.flip_cb.setChecked(True)
-        win.save_dir = Path("/tmp/claude-1000/s/463448036018/scratchpad/rec")
+        win.save_dir = Path(tempfile.mkdtemp(prefix="camview-selftest-"))
         QTimer.singleShot(1000, win.toggle_recording)
         QTimer.singleShot(3500, win.toggle_recording)
         def reset_check():
