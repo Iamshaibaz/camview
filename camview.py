@@ -15,10 +15,65 @@ from PySide6.QtMultimedia import (QAudioInput, QAudioOutput, QCamera,
                                   QImageCapture, QMediaCaptureSession,
                                   QMediaDevices, QMediaFormat,
                                   QMediaRecorder, QVideoSink)
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+                               QFormLayout, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
                                QVBoxLayout, QWidget)
+
+
+ASSETS = Path(__file__).resolve().parent
+STYLE = """
+#root {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #1b1148, stop:0.5 #3a1d6e, stop:1 #0f6a8a);
+}
+QLabel { color: rgba(255,255,255,0.92); font-size: 13px; background: transparent; }
+#status { color: rgba(255,255,255,0.7); }
+#glass {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255,255,255,0.20), stop:1 rgba(255,255,255,0.08));
+    border: 1px solid rgba(255,255,255,0.28);
+    border-radius: 22px;
+}
+QComboBox, QPushButton#glassbtn {
+    color: white; font-size: 13px;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 12px; padding: 7px 14px;
+}
+QComboBox:hover, QPushButton#glassbtn:hover { background: rgba(255,255,255,0.22); }
+QComboBox:focus { border: 1px solid rgba(255,255,255,0.6); }
+QComboBox:disabled, QPushButton:disabled { color: rgba(255,255,255,0.35); }
+QComboBox::drop-down { border: none; width: 28px; }
+QComboBox::down-arrow { image: url(ARROW); width: 14px; height: 14px; }
+QComboBox QAbstractItemView {
+    background: #2a1a55; color: white; border: 1px solid rgba(255,255,255,0.3);
+    border-radius: 10px; padding: 4px;
+    selection-background-color: rgba(255,255,255,0.25); outline: 0;
+}
+QCheckBox { color: rgba(255,255,255,0.92); font-size: 13px; spacing: 8px;
+    background: transparent; }
+QCheckBox::indicator {
+    width: 20px; height: 20px; border-radius: 7px;
+    background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.35);
+}
+QCheckBox::indicator:checked {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7c5cff, stop:1 #22d3ee);
+    border: 1px solid rgba(255,255,255,0.6); image: url(CHECK);
+}
+QPushButton#rec {
+    color: white; font-size: 13px; font-weight: 600; padding: 8px 18px;
+    border-radius: 12px; border: 1px solid rgba(255,255,255,0.35);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7c5cff, stop:1 #22d3ee);
+}
+QPushButton#rec:hover { border: 1px solid white; }
+QPushButton#rec[recording="true"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ef4444, stop:1 #f97316);
+}
+QPushButton#glassbtn { padding: 8px 16px; }
+QToolTip { color: white; background: #2a1a55; border: 1px solid rgba(255,255,255,0.3); }
+""".replace("ARROW", (ASSETS / "arrow.svg").as_posix()).replace(
+    "CHECK", (ASSETS / "check.svg").as_posix())
 
 
 class VideoView(QWidget):
@@ -30,6 +85,7 @@ class VideoView(QWidget):
         self.sink = QVideoSink(self)
         self.sink.videoFrameChanged.connect(self.on_frame)
         self.image = QImage()
+        self.ambient = QImage()
         self.mirror = False
         self.flip = False
 
@@ -40,20 +96,41 @@ class VideoView(QWidget):
     def on_frame(self, frame):
         if frame.isValid():
             self.image = frame.toImage()
+            # a tiny copy, stretched up later, gives a cheap blurred backdrop
+            self.ambient = self.image.scaledToWidth(
+                24, Qt.TransformationMode.SmoothTransformation)
             self.update()
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#000"))
-        if self.image.isNull():
-            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        iw, ih = self.image.width(), self.image.height()
-        scale = min(self.width() / iw, self.height() / ih)
-        w, h = iw * scale, ih * scale
-        p.translate(self.width() / 2, self.height() / 2)
-        p.scale(-1 if self.mirror else 1, -1 if self.flip else 1)
-        p.drawImage(QRectF(-w / 2, -h / 2, w, h), self.image)
+        card = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        clip = QPainterPath()
+        clip.addRoundedRect(card, 22, 22)
+        p.setClipPath(clip)
+        p.fillRect(card, QColor(8, 10, 24, 200))
+        if self.image.isNull():
+            p.setPen(QColor(255, 255, 255, 150))
+            p.drawText(card, Qt.AlignmentFlag.AlignCenter, "Waiting for camera\u2026")
+        else:
+            iw, ih = self.image.width(), self.image.height()
+            p.save()
+            p.translate(card.center())
+            p.scale(-1 if self.mirror else 1, -1 if self.flip else 1)
+            # blurred, enlarged copy fills the bars around the picture
+            fill = max(card.width() / iw, card.height() / ih)
+            fw, fh = iw * fill, ih * fill
+            p.drawImage(QRectF(-fw / 2, -fh / 2, fw, fh), self.ambient)
+            p.fillRect(QRectF(-fw / 2, -fh / 2, fw, fh), QColor(10, 10, 30, 110))
+            scale = min(card.width() / iw, card.height() / ih)
+            w, h = iw * scale, ih * scale
+            p.drawImage(QRectF(-w / 2, -h / 2, w, h), self.image)
+            p.restore()
+        p.setClipping(False)
+        p.setPen(QPen(QColor(255, 255, 255, 70), 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(card, 22, 22)
 
 
 class CamView(QMainWindow):
@@ -104,11 +181,13 @@ class CamView(QMainWindow):
         self.listen = QCheckBox("Play microphone through the speaker (use headphones)")
         self.folder_btn = QPushButton()
         self.snap_btn = QPushButton("Take snapshot")
-        self.rec_btn = QPushButton("Start recording")
+        self.rec_btn = QPushButton("\u25CF  Start recording")
         self.reset_btn = QPushButton("Reset to defaults")
         self.status = QLabel("")
 
         form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
         form.addRow("Camera (input):", self.cam_box)
         form.addRow("Resolution:", self.res_box)
         form.addRow("Microphone (input):", self.mic_box)
@@ -123,13 +202,33 @@ class CamView(QMainWindow):
         bar.addWidget(self.reset_btn)
         bar.addWidget(self.status, 1)
 
+        def glass(layout):
+            card = QFrame()
+            card.setObjectName("glass")
+            card.setLayout(layout)
+            layout.setContentsMargins(20, 16, 20, 16)
+            return card
+
+        self.snap_btn.setText("\U0001F4F7  Take snapshot")
+        self.snap_btn.setObjectName("glassbtn")
+        self.reset_btn.setObjectName("glassbtn")
+        self.rec_btn.setObjectName("rec")
+        self.folder_btn.setObjectName("glassbtn")
+        self.status.setObjectName("status")
+        for b in (self.snap_btn, self.rec_btn, self.reset_btn, self.folder_btn):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+
         root = QVBoxLayout()
+        root.setContentsMargins(20, 20, 20, 20)
+        root.setSpacing(16)
         root.addWidget(self.video, 1)
-        root.addLayout(form)
-        root.addLayout(bar)
+        root.addWidget(glass(form))
+        root.addWidget(glass(bar))
         w = QWidget()
+        w.setObjectName("root")
         w.setLayout(root)
         self.setCentralWidget(w)
+        self.setStyleSheet(STYLE)
 
         self.cam_box.activated.connect(self.start_camera)
         self.res_box.activated.connect(self.apply_resolution)
@@ -158,6 +257,7 @@ class CamView(QMainWindow):
     @staticmethod
     def _row(*widgets):
         box = QHBoxLayout()
+        box.setSpacing(24)
         for w in widgets:
             box.addWidget(w)
         box.addStretch(1)
@@ -292,8 +392,10 @@ class CamView(QMainWindow):
 
     def on_recorder_state(self, state):
         rec = state == QMediaRecorder.RecorderState.RecordingState
-        self.rec_btn.setText("Stop recording" if rec else "Start recording")
-        self.rec_btn.setStyleSheet("background:#b91c1c;color:white" if rec else "")
+        self.rec_btn.setText("\u25A0  Stop recording" if rec else "\u25CF  Start recording")
+        self.rec_btn.setProperty("recording", rec)
+        self.rec_btn.style().unpolish(self.rec_btn)
+        self.rec_btn.style().polish(self.rec_btn)
         # the camera and resolution can't change mid-recording
         for w in (self.cam_box, self.res_box, self.reset_btn):
             w.setEnabled(not rec)

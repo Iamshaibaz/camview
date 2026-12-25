@@ -5,6 +5,8 @@ dropdowns, watch the live picture, take photos and record videos.
 
 ## Features
 
+- **Glassmorphism look**: gradient backdrop, frosted translucent cards, rounded
+  video area with a blurred backdrop behind the picture.
 - **Dropdowns** for camera, resolution, microphone and speaker. The lists update
   by themselves when you plug in or unplug a device.
 - **Live preview** that scales to fit the window.
